@@ -1,3 +1,37 @@
+"""
+================================================================================
+PHASE 1: SINGLE-NODE THREAD-SAFE TOKEN BUCKET RATE LIMITER
+================================================================================
+
+1. ALGORITHM (Lazy Token Bucket):
+   - Each user starts with a full bucket (`capacity` tokens).
+   - Tokens refill continuously at `refill_rate` tokens/second.
+   - Instead of a background timer thread, tokens are calculated lazily on each
+     request using elapsed time: `elapsed * refill_rate`, capped at `capacity`.
+   - Fractional tokens (e.g., 0.6 left over) are preserved across requests.
+
+2. KEY ENGINEERING CHOICES:
+   - `time.monotonic()`: Strictly forward-moving clock (immune to NTP wall-clock
+     jumps that could cause negative elapsed time).
+   - `threading.Lock()`: Makes the Read -> Calculate -> Write cycle atomic across
+     multiple threads inside a single Python process, preventing race conditions.
+   - `remove_inactive_users()`: Evicts users whose buckets have refilled to full
+     (`elapsed >= capacity / refill_rate`) to prevent unbounded RAM growth.
+   - Two-pass deletion: Collects expired keys first, then deletes them—avoiding
+     Python's `RuntimeError: dictionary changed size during iteration`.
+
+3. COMPLEXITY:
+   - `allow_requests`: O(1) time | O(U) space (where U = active users in memory)
+   - `remove_inactive_users`: O(U) time
+
+4. LIMITATION (Why Phase 2 / Redis is needed):
+   - `self.buckets` and `self.lock` live in one server's local RAM.
+   - Behind a load balancer with N servers, a user gets N * capacity requests.
+   - Fix: Move bucket state to Redis and execute the math via an atomic Lua script.
+================================================================================
+"""
+
+
 import time
 import threading 
 
